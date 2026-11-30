@@ -5,3 +5,16 @@ starts.csv
 *.sqlite-wal
 *.sqlite-shm
 omat_asetukset.py
+
+# ajojen tulokset ja omat tiedostot
+/*.csv
+/*.json
+/*.zip
+/*.pkl
+live/
+/aitoto/aitoto/
+/aitoto/*.md
+/aitoto/*.bat
+/aitoto/*.ps1
+/aitoto/*.txt
+/aitoto/.gitignore
