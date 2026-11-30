@@ -1,0 +1,7 @@
+__pycache__/
+*.sqlite
+starts.csv
+.venv/
+*.sqlite-wal
+*.sqlite-shm
+omat_asetukset.py
