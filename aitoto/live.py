@@ -71,6 +71,24 @@ def bank_status(maa, day, settled=None):
     return max(bank, 0.0), deposits, n
 
 
+def bank_history(maa, settled=None):
+    """Paperikassan kehitys peli peliltä (samat säännöt kuin bank_status): DataFrame st, kassa."""
+    if settled is None:
+        out = evaluate(quiet=True)
+        settled = out[1] if out else None
+    if settled is None or not len(settled) or "panos" not in settled:
+        return pd.DataFrame(columns=["st", "kassa"])
+    b = settled[(settled["country"] == maa) & settled["pick"]]
+    b = b[pd.to_numeric(b["panos"], errors="coerce") > 0].sort_values("st")
+    bank, rows = C.SIM_BANK, []
+    for st, stake, r in zip(b["st"], b["panos"].astype(float), b["ret"]):
+        bank += stake * r
+        if bank < C.SIM_RESTART_BELOW:
+            bank += C.SIM_BANK
+        rows.append((st, bank))
+    return pd.DataFrame(rows, columns=["st", "kassa"])
+
+
 def _used_today(maa, day, exclude_races):
     """Tänään jo kirjatut panokset muissa lähdöissä (viimeisin kirjaus per lähtö)."""
     if not os.path.exists(LOG):
@@ -192,6 +210,9 @@ def print_races(today):
         head = f"{track} lähtö {int(rno)}  klo {r['lahtoaika'].iat[0]}"
         if r["alkanut"].iat[0]:
             head += "  (alkanut)"
+        if r.get("puuttuu", pd.Series([0])).iat[0] > 0:
+            head += (f"  !! kerroin puuttuu {int(r['puuttuu'].iat[0])} hevoselta – osuudet "
+                     "ja EV:t vääriä, ei peliä")
         print(head)
         for _, h in r.iterrows():
             mark = (f">> PELI {h['panos']:.2f} €" if h["panos"] > 0 else (">> PELI (panos 0: päivän raja täynnä)" if h["ev"] > 0 else ">> PELI (panos 0)")) \
@@ -223,6 +244,8 @@ def _save_cache(maa, day, t, coef, excl, nr):
 def _log_rows(today, day, now):
     ok = (today["p_model"] >= C.LIVE_MIN_P) & (today["win_odds"] <= C.LIVE_MAX_ODDS) & \
         ~today["heikko_valm"]
+    if "puuttuu" in today:                  # vajaat kertoimet -> ei ehdokasta seurantaan
+        ok &= today["puuttuu"].fillna(0) == 0
     best = set(today[ok].sort_values("ev", ascending=False).drop_duplicates("race_id").index)
     log = []
     for rid, r in today[~today["alkanut"]].groupby("race_id"):
@@ -245,20 +268,21 @@ def _log_rows(today, day, now):
     return log
 
 
-def cmd_next(a, maat, day):
-    """Nopea: vain seuraava(t) alkamaton lähtö. Hakee sen tuoreet kertoimet ja laskee
-    päivän välimuistiin tallennetulla mallilla (täysi ajo tehdään vain, jos välimuistia ei ole)."""
-    caches = {}
+def next_races(maat, day, n=1, log=True):
+    """Seuraava(t) alkamaton lähtö tuoreilla kertoimilla. Palauttaa sanakirjan:
+    today (hevosrivit), info (kassa per maa), kak (kaksariparit), notes (huomautukset),
+    n_log, n_kak. Jos lähtöjä ei ole, sanakirjassa on vain 'msg'.
+    Käyttävät sekä komentorivi (--next) että käyttöliittymä."""
+    notes = []
     missing = [m for m in maat if not os.path.exists(_cache_path(m, day))]
     if missing:
-        print(f"Päivän välimuisti puuttuu ({', '.join(missing)}) -> tehdään ensin täysi ajo (kerran päivässä)…")
+        notes.append(f"Päivän välimuisti puuttui ({', '.join(missing)}) -> tehtiin ensin täysi ajo.")
         with contextlib.redirect_stdout(io.StringIO()):
-            cmd_today(argparse.Namespace(date=day.isoformat(), maa=",".join(maat), next=None))
-    for m in maat:
-        if os.path.exists(_cache_path(m, day)):
-            caches[m] = pd.read_pickle(_cache_path(m, day))
+            run_today(maat, day)
+    caches = {m: pd.read_pickle(_cache_path(m, day)) for m in maat
+              if os.path.exists(_cache_path(m, day))}
     if not caches:
-        print("Ei raveja tänään valituissa maissa."); return
+        return {"msg": "Ei raveja tänään valituissa maissa.", "notes": notes}
     now = dt.datetime.now(dt.timezone.utc)
     now_ms = now.timestamp() * 1000
     races = []
@@ -268,17 +292,17 @@ def cmd_next(a, maat, day):
             .drop_duplicates("race_id")[["race_id", "start_time"]]
         races += [(st, m, rid) for rid, st in zip(up["race_id"], up["start_time"])]
     if not races:
-        print("Päivän kaikki lähdöt ovat alkaneet."); return
-    races = sorted(races)[: max(int(a.next), 1)]
+        return {"msg": "Päivän kaikki lähdöt ovat alkaneet.", "notes": notes}
+    races = sorted(races)[: max(int(n), 1)]
     f = Fetcher(connect())
     parts = []
+    from .collect import _fetch_kak, _odds_list
     for st, m, rid in races:
         c = caches[m]
         t = c["t"][c["t"]["race_id"] == rid].copy()
         runners = items(f.get(f"/race/{rid}/runners", mutable=True, min_age_s=60))
         pools = items(f.get(f"/race/{rid}/pools", mutable=True, min_age_s=60))
         odds_raw, pool_eur = {}, np.nan
-        from .collect import _fetch_kak
         if m in C.KAK_COUNTRIES:                # kaksarin parikertoimet tuoreina
             for pl in pools:
                 if str(pick(pl, "pool_type", "")).upper() == "KAK":
@@ -294,12 +318,11 @@ def cmd_next(a, maat, day):
                 pass
         for pl in pools:
             if str(pick(pl, "pool_type", "")).upper() in C.WIN_POOL_TYPES:
-                from .collect import _odds_list
                 opath = f"/pool/{pick(pl, 'pool_id')}/odds"
                 age = f.age_s(opath)
                 if age is not None and age < 60:
-                    print(f"(kertoimet haettu {age:.0f} s sitten – Veikkaus sallii haun kerran "
-                          "minuutissa, käytetään niitä)")
+                    notes.append(f"Kertoimet haettu {age:.0f} s sitten – Veikkaus sallii haun "
+                                 "kerran minuutissa, käytetään niitä.")
                 data = f.get(opath, mutable=True, min_age_s=60)
                 for o in (items(data) or _odds_list(data)):
                     try:
@@ -315,23 +338,23 @@ def cmd_next(a, maat, day):
                                           now.isoformat()))
         scr = {int(pick(r, "runner_no")): bool(pick(r, "scratched", False)) for r in runners
                if pick(r, "runner_no") is not None}
+        n_active = sum(1 for v in scr.values() if not v) or len(t)
         div = (t["win_odds_raw"] / t["win_odds"]).median()
         t["win_odds_raw"] = t["runner_no"].astype(int).map(odds_raw).astype(float)
         t["win_odds"] = t["win_odds_raw"] / (div if div and div == div else 1)
-        t = t[~t["runner_no"].astype(int).map(scr).fillna(False) & t["win_odds"].notna()].copy()
+        t = t[~t["runner_no"].astype(int).map(scr).fillna(False).astype(bool)
+              & t["win_odds"].notna()].copy()
+        if t.empty:
+            notes.append(f"{t_name(c, rid)}: ei vielä kertoimia.")
+            continue
         if np.isfinite(pool_eur):
             t["win_pool"] = pool_eur
         if kak:
             t["kak_pct"] = t["runner_no"].astype(int).map(kak)
-        inv = 1 / t["win_odds"]
-        t["p_market"] = inv / inv.sum()
-        t["lp_market"] = np.log(t["p_market"].clip(lower=1e-4))
-        t["p_model"] = M.predict(t, c["coef"])
-        t = SN.apply_drift(t, connect(), day)
-        t = M.pick_bets(t, C.LIVE_EDGE, C.LIVE_MIN_P, C.LIVE_MAX_ODDS, c["excl"])
-        t["heikko_valm"] = t["trainer"].isin(c["excl"])
-        t["tekijat"] = explain(t, c["coef"])
-        parts.append(t)
+        parts.append(mark_incomplete(_score(t, c["coef"], c["excl"], day),
+                                     pd.Series({rid: n_active})))
+    if not parts:
+        return {"msg": "Seuraavalle lähdölle ei vielä ole kertoimia.", "notes": notes}
     today = pd.concat(parts)
     today["reilu_kerroin"] = 1 / today["p_model"]
     today["liike"] = ""
@@ -339,56 +362,101 @@ def cmd_next(a, maat, day):
     today["alkanut"] = stt <= now
     today["lahtoaika"] = stt.dt.tz_convert("Europe/Helsinki").dt.strftime("%H:%M")
     info = add_stakes(today, day)
+    excl = set().union(*[c["excl"] for c in caches.values()])
+    kak = KAK.live_suggestions(today[today.get("puuttuu", 0) == 0] if "puuttuu" in today else today,
+                               C.DB_PATH, now, exclude=excl)
+    n_log = n_kak = 0
+    if log:
+        n_log = len(_log_rows(today, day, now))
+        n_kak = KAK.log_live(kak, lambda c: pd.to_datetime(
+            c["start_time"], unit="ms", utc=True, errors="coerce") <= now)
+    return {"today": today, "info": info, "kak": kak, "notes": notes,
+            "n_log": n_log, "n_kak": n_kak, "now": now}
+
+
+def mark_incomplete(t, n_expected):
+    """Lähtö, jonka kaikilla mukana olevilla hevosilla ei ole kerrointa: markkinaosuudet ja
+    EV:t olisivat vääriä (esim. aamulla poolissa vasta muutaman hevosen kertoimet) ->
+    ei pelimerkintää. n_expected: race_id -> hevosia lähdössä (poisjääneet pois)."""
+    have = t.groupby("race_id").size()
+    exp = n_expected.reindex(have.index).fillna(have)
+    miss = (exp - have).clip(lower=0)
+    t["puuttuu"] = t["race_id"].map(miss).fillna(0).astype(int)
+    t.loc[t["puuttuu"] > 0, "pick"] = False
+    return t
+
+
+def t_name(c, rid):
+    r = c["t"][c["t"]["race_id"] == rid]
+    return f"{r['track'].iat[0]} lähtö {int(r['race_no'].iat[0])}" if len(r) else str(rid)
+
+
+def _score(t, coef, excl, day):
+    """Markkinaosuus, malli, kerroinliike ja pelimerkinnät yhden maan hevosriveille."""
+    inv = 1 / t["win_odds"]
+    t["p_market"] = inv / inv.groupby(t["race_id"]).transform("sum")
+    t["lp_market"] = np.log(t["p_market"].clip(lower=1e-4))
+    t["p_model"] = M.predict(t, coef)
+    t = SN.apply_drift(t, connect(), day)
+    t = M.pick_bets(t, C.LIVE_EDGE, C.LIVE_MIN_P, C.LIVE_MAX_ODDS, excl)
+    t["heikko_valm"] = t["trainer"].isin(excl)
+    t["tekijat"] = explain(t, coef)
+    return t
+
+
+def print_stakes_short(info):
     for m, (bank, dep, n, budget) in info.items():
         print(f"KASSA {m}: {bank:.2f} € | tänään panoksia vielä jäljellä {max(budget, 0):.2f} € "
               f"(EV ≥ {C.LIVE_EDGE:.0%}, Kelly {C.SIM_KELLY:g}, enint. {C.SIM_MAX_STAKE:g} €)")
+
+
+def cmd_next(a, maat, day):
+    """Nopea: vain seuraava(t) alkamaton lähtö. Hakee sen tuoreet kertoimet ja laskee
+    päivän välimuistiin tallennetulla mallilla (täysi ajo tehdään vain, jos välimuistia ei ole)."""
+    r = next_races(maat, day, a.next)
+    for x in r["notes"]:
+        print(f"({x})")
+    if "msg" in r:
+        print(r["msg"]); return
+    print_stakes_short(r["info"])
     print()
-    print_races(today)
-    log = _log_rows(today, day, now)
-    excl = set().union(*[c["excl"] for c in caches.values()])
-    kak = KAK.live_suggestions(today, C.DB_PATH, now, exclude=excl)
-    KAK.print_live(kak)
-    started = lambda c: pd.to_datetime(c["start_time"], unit="ms", utc=True,
-                                       errors="coerce") <= now
-    n_kak = KAK.log_live(kak, started)
-    if kak is None or len(kak) == 0:
+    print_races(r["today"])
+    KAK.print_live(r["kak"])
+    if r["kak"] is None or len(r["kak"]) == 0:
         print("Kaksari: tälle lähdölle ei löytynyt kaksaripoolia tai kertoimia.")
-    print(f"Kirjattu {len(log)} lähtöä: {LOG}" + (f", kaksaripelejä {n_kak}" if n_kak else ""))
+    print(f"Kirjattu {r['n_log']} lähtöä: {LOG}" + (f", kaksaripelejä {r['n_kak']}" if r["n_kak"] else ""))
 
 
-def cmd_today(a):
-    day = dt.date.fromisoformat(a.date) if a.date else dt.date.today()
-    maat = [m.strip().upper() for m in a.maa.split(",")] if a.maa else C.LIVE_COUNTRIES
-    if getattr(a, "next", None):
-        return cmd_next(a, maat, day)
-    print(f"Haetaan {day} ravit Veikkaukselta ({', '.join(maat)})…")
+def run_today(maat, day, log=True):
+    """Päivän täysi ajo: haku, build, malli maittain, panokset, kirjaus. Palauttaa sanakirjan
+    (today, info, worst_by, nr_info, kak, n_log, n_kak, n_pick, csv) tai {'msg': ...}."""
     fetch_days([day], snapshot=True, countries=maat)
-    print("Päivitetään analyysitaulu…")
     quiet_build(maat)
     df = M.features(M.load(C.DB_PATH, countries=maat), C.DB_PATH)
     df["country"] = df["country"].fillna("FI").replace("", "FI") if "country" in df else "FI"
     parts, worst_by, nr_info, excl = [], {}, [], set()
     for maa in maat:                       # erillinen malli jokaiselle maalle
         d = df[df["country"] == maa]
-        t = d[(d["date"] == pd.Timestamp(day)) & d["p_market"].notna()].copy()
+        t_all = d[d["date"] == pd.Timestamp(day)].copy()     # kaikki hevoset, myös ilman kerrointa
+        t = t_all[t_all["p_market"].notna()].copy()
         if t.empty:
             continue
         coef, nr = model_for(d, day, maa)
         w = M.worst_trainers(d, day)
-        _save_cache(maa, day, t, coef, set(w.index), nr)
+        _save_cache(maa, day, t_all, coef, set(w.index), nr)
         t["p_model"] = M.predict(t, coef)
         t = SN.apply_drift(t, connect(), day)       # kerroinliike (varovainen paino)
         ex = set(w.index)
         t = M.pick_bets(t, C.LIVE_EDGE, C.LIVE_MIN_P, C.LIVE_MAX_ODDS, ex)
         t["heikko_valm"] = t["trainer"].isin(ex)
         t["tekijat"] = explain(t, coef)
+        t = mark_incomplete(t, t_all.groupby("race_id").size())
         parts.append(t)
         worst_by[maa] = w
         excl |= ex
         nr_info.append(f"{maa} {nr} lähtöä")
     if not parts:
-        print(f"Ei raveja tai kertoimia vielä tälle päivälle maissa {', '.join(maat)}.")
-        return
+        return {"msg": f"Ei raveja tai kertoimia vielä tälle päivälle maissa {', '.join(maat)}."}
     today = pd.concat(parts)
     today["reilu_kerroin"] = 1 / today["p_model"]
     # kerroinliike: päivän ensimmäinen tallennettu kerroin vs. nyt
@@ -405,15 +473,47 @@ def cmd_today(a):
     st = pd.to_datetime(today["start_time"], unit="ms", utc=True, errors="coerce")
     today["alkanut"] = st <= now
     today["lahtoaika"] = st.dt.tz_convert("Europe/Helsinki").dt.strftime("%H:%M")
-
     info = add_stakes(today, day)
+
+    os.makedirs("live", exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H%M")
+    cols = ["date", "lahtoaika", "track", "race_no", "runner_no", "horse", "trainer", "driver",
+            "win_odds", "p_market", "p_model", "reilu_kerroin", "raja_kerroin", "ev", "pick",
+            "panos", "kassa", "drift", "drift_adj", "tekijat", "liike"]
+    csv = os.path.join("live", f"ennuste_{stamp}.csv")
+    today.reindex(columns=cols).to_csv(csv, index=False)
+    # Kirjaa vain alkamattomat lähdöt: yksi rivi per lähtö. Kirjataan paras EV-hevonen
+    # (p- ja kerroinrajojen sisällä) silloinkin, kun se ei ylitä edge-rajaa, jotta
+    # raportti voi näyttää tuloksen eri edge-rajoilla. pick = ylittääkö LIVE_EDGE.
+    kak = KAK.live_suggestions(today[today.get("puuttuu", 0) == 0] if "puuttuu" in today else today,
+                               C.DB_PATH, now, exclude=excl)
+    n_log = n_kak = 0
+    if log:
+        n_log = len(_log_rows(today, day, now))
+        n_kak = KAK.log_live(kak, lambda c: pd.to_datetime(
+            c["start_time"], unit="ms", utc=True, errors="coerce") <= now)
+    return {"today": today, "info": info, "worst_by": worst_by, "nr_info": nr_info,
+            "kak": kak, "n_log": n_log, "n_kak": n_kak, "csv": csv, "now": now,
+            "n_pick": int(today.loc[~today["alkanut"], "pick"].sum())}
+
+
+def cmd_today(a):
+    day = dt.date.fromisoformat(a.date) if a.date else dt.date.today()
+    maat = [m.strip().upper() for m in a.maa.split(",")] if a.maa else C.LIVE_COUNTRIES
+    if getattr(a, "next", None):
+        return cmd_next(a, maat, day)
+    print(f"Haetaan {day} ravit Veikkaukselta ({', '.join(maat)}) ja päivitetään analyysitaulu…")
+    r = run_today(maat, day)
+    if "msg" in r:
+        print(r["msg"]); return
+    today, info = r["today"], r["info"]
     print()
     for maa, (bank, dep, n, budget) in info.items():
         print(f"KASSA {maa}: {bank:.2f} € (talletukset {dep:.0f} €, nettotulos {bank - dep:+.2f} €, "
               f"ratkenneita pelejä {n}) | tämän päivän panokset enintään {C.SIM_DAY_MAX:.0%} "
               f"= {C.SIM_DAY_MAX * bank:.2f} €, yksi panos enintään {C.SIM_MAX_STAKE:g} €, "
               f"Kelly {C.SIM_KELLY:g}")
-    for maa, w in worst_by.items():
+    for maa, w in r["worst_by"].items():
         if len(w):
             print(f"\n{maa}: ei pelejä {len(w)} heikoimman valmentajan hevosille: "
                   + ", ".join(w.index))
@@ -421,33 +521,15 @@ def cmd_today(a):
     print(f"\nKerroinliike: kerroin nyt vs. {C.DRIFT_LOOKBACK_MIN:g} min sitten, paino {w_drift:+.2f} "
           f"(alkupaino {C.DRIFT_PRIOR:+.2f}" + (f", data {est[2]} lähtöä)" if est else ", ei vielä dataa)")
           + f", muutos enintään ±{C.DRIFT_MAX_ADJ:.0%}.")
-    print(f"\nMalli ({C.LIVE_FEATURE_SET}) maittain ({', '.join(nr_info)}) ennen {day}. Pelisääntö: EV ≥ {C.LIVE_EDGE:.0%}, "
-          f"p ≥ {C.LIVE_MIN_P:.0%}, kerroin ≤ {C.LIVE_MAX_ODDS:g}. "
+    print(f"\nMalli ({C.LIVE_FEATURE_SET}) maittain ({', '.join(r['nr_info'])}) ennen {day}. "
+          f"Pelisääntö: EV ≥ {C.LIVE_EDGE:.0%}, p ≥ {C.LIVE_MIN_P:.0%}, kerroin ≤ {C.LIVE_MAX_ODDS:g}. "
           f"Raja-kerroin = pienin kerroin, jolla peli kannattaa.\n")
     print_races(today)
-
-    os.makedirs("live", exist_ok=True)
-    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H%M")
-    cols = ["date", "lahtoaika", "track", "race_no", "runner_no", "horse", "trainer", "driver",
-            "win_odds", "p_market", "p_model", "reilu_kerroin", "raja_kerroin", "ev", "pick",
-            "panos", "kassa", "drift", "drift_adj", "tekijat", "liike"]
-    today[cols].to_csv(os.path.join("live", f"ennuste_{stamp}.csv"), index=False)
-
-    # Kirjaa vain alkamattomat lähdöt: yksi rivi per lähtö. Kirjataan paras EV-hevonen
-    # (p- ja kerroinrajojen sisällä) silloinkin, kun se ei ylitä edge-rajaa, jotta
-    # raportti voi näyttää tuloksen eri edge-rajoilla. pick = ylittääkö LIVE_EDGE.
-    log = _log_rows(today, day, now)
-    # Kaksari: ehdotukset ja kirjaus (vain alkamattomat poolit)
-    kak = KAK.live_suggestions(today, C.DB_PATH, now, exclude=excl)
-    KAK.print_live(kak)
-    started = lambda c: pd.to_datetime(c["start_time"], unit="ms", utc=True,
-                                       errors="coerce") <= now
-    n_kak = KAK.log_live(kak, started)
-    if n_kak:
-        print(f"Kaksaripelejä kirjattu {n_kak}: {KAK.KAK_LOG}")
-    n_pick = int(today.loc[~today["alkanut"], "pick"].sum())
-    print(f"Kirjattu {len(log)} alkamatonta lähtöä, joista pelejä {n_pick}: {LOG}")
-    print(f"Kaikki hevoset: live/ennuste_{stamp}.csv")
+    KAK.print_live(r["kak"])
+    if r["n_kak"]:
+        print(f"Kaksaripelejä kirjattu {r['n_kak']}: {KAK.KAK_LOG}")
+    print(f"Kirjattu {r['n_log']} alkamatonta lähtöä, joista pelejä {r['n_pick']}: {LOG}")
+    print(f"Kaikki hevoset: {r['csv']}")
 
 
 def evaluate(quiet=False):

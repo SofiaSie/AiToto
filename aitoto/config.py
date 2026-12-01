@@ -65,6 +65,7 @@ WIN_POOL_DIVISOR = 100    # Veikkauksen poolisummat sentteinä -> €
 SIM_WITHDRAW_AT = 0.0     # kassa ≥ tämä € -> osa talteen (0 = ei nostoja)
 SIM_WITHDRAW_FRAC = 0.5   # talteen siirrettävä osuus
 SIM_MIN_STAKE = 0.0       # pienempiä panoksia ei pelata (Veikkauksen minimipanos, jos haluat)
+OMA_KASSA_ALKU = 100.0    # omien (oikeasti pelattujen) pelien aloituskassa käyttöliittymässä €
 LIVE_FEATURE_SET = "ydin"   # "ydin" = vain toistuneet tekijät, "kaikki" = kaikki tekijät
 
 # Ehdokasnimet kullekin kentälle (ensimmäinen löytyvä voittaa)

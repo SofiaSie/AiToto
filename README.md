@@ -11,6 +11,7 @@ Jokainen komento näyttää omat valintansa: `python -m aitoto.<moduuli> -h`.
 ## Sisällys
 
 0. [Asennus ja päivittäminen](#0-asennus-ja-päivittäminen)
+0b. [Käyttöliittymä – app.py](#0b-käyttöliittymä)
 1. [Datan keruu – collect, countries, weather](#1-datan-keruu)
 2. [Analyysitaulu – build, entities](#2-analyysitaulu-build)
 3. [Asetukset – config.py ja omat_asetukset.py](#3-asetukset)
@@ -28,16 +29,48 @@ Jokainen komento näyttää omat valintansa: `python -m aitoto.<moduuli> -h`.
 ## 0. Asennus ja päivittäminen
 
 ```
-pip install -r requirements.txt          # requests, pandas, numpy, scipy
+pip install -r requirements.txt          # requests, pandas, numpy, scipy, streamlit
 pip install matplotlib                   # valinnainen: simulaation kuvat
 ```
 
-**Päivitys uudesta zipistä:** poista vanhat `aitoto*.zip`-tiedostot, tallenna uusi
-AiToto-kansioon ja pura "Extract here" (korvaa tiedostot). Zipissä ei ole tietokantaa
-(`aitoto.sqlite`), `live`-kansiota eikä `omat_asetukset.py`:tä, joten ne säilyvät.
-Pura aina samaan kansioon: rakenne on `AiToto\aitoto\*.py`, ei `AiToto\aitoto\aitoto`.
+**Päivitys:** AiToto-kansio on kytketty GitHub-repoon `SofiaSie/AiToto`. Hae uusin versio:
+
+```
+git pull
+pip install -r requirements.txt          # vain jos riippuvuuksia on tullut lisää
+```
+
+Repossa ei ole tietokantaa (`aitoto.sqlite`), `live`-kansiota, ajojen csv-/json-tuloksia
+eikä `omat_asetukset.py`:tä, joten `git pull` ei koske niihin.
 
 Tarkistus, että uusi versio on käytössä: `python -m aitoto.live -h` näyttää valinnan `--next`.
+
+---
+
+## 0b. Käyttöliittymä
+
+```
+aja_ui.bat                               # tai: python -m streamlit run app.py
+```
+
+Avautuu selaimeen (http://localhost:8501). Käynnistä AiToto-kansiosta, jotta tietokanta löytyy.
+Näkymät (vasen palkki, samassa palkissa maat ja päivä):
+
+| Näkymä | Mitä tekee | Vastaa komentoa |
+|---|---|---|
+| Seuraava lähtö | Hakee 1–5 seuraavan lähdön tuoreet kertoimet, näyttää hevoset, pelimerkinnän, panoksen ja kaksariparit. **Pelasin**-nappi kirjaa oikeasti pelatun pelin. | `live today --next N` |
+| Päivän ohjelma | Päivän täysi ajo (haku, build, malli) ja kaikki lähdöt. Ilman ajoa näyttää päivän viimeisimmän tallennetun ennusteen. | `live today` |
+| Omat pelit | Pelasin-napilla kirjatut pelit tuloksineen ja oma kassa. **Hae tulokset** hakee tulokset Veikkaukselta. | `omat` |
+| Kassa ja raportti | Paperikassa (kaikki mallin pelimerkinnät Kelly-panoksilla) ja sen kehitys, oma kassa, livetestin raportti. | `live results` / `live report` |
+| Asetukset | Pelisäännöt, Kelly, panosrajat, kaksarisäännöt maittain, oman kassan alku. Tallentuu `omat_asetukset.py`:n loppuun omaan lohkoonsa. | `omat_asetukset.py` |
+
+- Jokainen haku kirjataan livetestiin samoin kuin komentorivillä (`live/pelit.csv`,
+  `live/kaksari.csv`). Pelasin-kirjaukset menevät erikseen tiedostoon `live/omat_pelit.csv`.
+- **Paperikassa** = mallin kaikki pelimerkinnät. **Oma kassa** = vain se, mitä oikeasti pelasit,
+  lopullisilla kertoimilla. Poisjääneen hevosen panos palautetaan.
+- Kerroinseurannan tila näkyy vasemmassa palkissa (`aja_seuranta.bat` / ajastettu tehtävä).
+- Jos lähdön hevosista osalta puuttuu kerroin, lähtö näytetään punaisella varoituksella eikä siitä
+  tehdä pelimerkintää (markkinaosuudet ja EV:t olisivat vääriä).
 
 ---
 
