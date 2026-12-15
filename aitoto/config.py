@@ -66,6 +66,17 @@ SIM_WITHDRAW_AT = 0.0     # kassa ≥ tämä € -> osa talteen (0 = ei nostoja)
 SIM_WITHDRAW_FRAC = 0.5   # talteen siirrettävä osuus
 SIM_MIN_STAKE = 0.0       # pienempiä panoksia ei pelata (Veikkauksen minimipanos, jos haluat)
 OMA_KASSA_ALKU = 100.0    # omien (oikeasti pelattujen) pelien aloituskassa käyttöliittymässä €
+
+# Pelibotti (python -m aitoto.bot, aja_botti.bat)
+BOT_MODE = "testi"          # "testi" = Veikkaus tarkastaa pelin, mutta sitä ei pelata; "oikea" = pelaa
+BOT_COUNTRIES = ["FI", "SE"]
+BOT_MAX_STAKE = 10.0        # enimmäispanos per peli €
+BOT_DAY_MAX = 30.0          # botin oikeat panokset päivässä enintään €
+BOT_MIN_STAKE = 1.0         # pienempää panosta ei pelata
+BOT_MAX_EV = 1.0            # EV yli tämän (1.0 = +100 %) -> epäilyttävä data, ei peliä
+BOT_LEAD_S = 150            # pelataan, kun lähtöön on enintään näin monta sekuntia…
+BOT_CUTOFF_S = 40           # …mutta vähintään näin monta (pelin hyväksyntä ehtii)
+BOT_NTFY_TOPIC = ""         # ntfy.sh-kanava puhelinilmoituksiin, tyhjä = ei ilmoituksia
 LIVE_FEATURE_SET = "ydin"   # "ydin" = vain toistuneet tekijät, "kaikki" = kaikki tekijät
 
 # Ehdokasnimet kullekin kentälle (ensimmäinen löytyvä voittaa)

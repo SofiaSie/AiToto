@@ -12,6 +12,7 @@ Jokainen komento näyttää omat valintansa: `python -m aitoto.<moduuli> -h`.
 
 0. [Asennus ja päivittäminen](#0-asennus-ja-päivittäminen)
 0b. [Käyttöliittymä – app.py](#0b-käyttöliittymä)
+0c. [Pelibotti – bot](#0c-pelibotti)
 1. [Datan keruu – collect, countries, weather](#1-datan-keruu)
 2. [Analyysitaulu – build, entities](#2-analyysitaulu-build)
 3. [Asetukset – config.py ja omat_asetukset.py](#3-asetukset)
@@ -71,6 +72,49 @@ Näkymät (vasen palkki, samassa palkissa maat ja päivä):
 - Kerroinseurannan tila näkyy vasemmassa palkissa (`aja_seuranta.bat` / ajastettu tehtävä).
 - Jos lähdön hevosista osalta puuttuu kerroin, lähtö näytetään punaisella varoituksella eikä siitä
   tehdä pelimerkintää (markkinaosuudet ja EV:t olisivat vääriä).
+
+---
+
+## 0c. Pelibotti
+
+Pelaa mallin voittajapelit automaattisesti 40–150 s ennen lähtöä Veikkauksen virallisen
+robottirajapinnan kautta ([veikkaus/sport-games-robot](https://github.com/veikkaus/sport-games-robot):
+toto-pelien ohjelmallinen pelaaminen omalla pelitilillä on lisenssin mukaan sallittu).
+
+**Käyttöönotto**
+
+1. Tunnukset ympäristömuuttujiin (kerran; avaa sen jälkeen uusi PowerShell-ikkuna):
+   ```
+   setx VEIKKAUS_TUNNUS "tunnuksesi"
+   setx VEIKKAUS_SALASANA "salasanasi"
+   ```
+2. Testaa kirjautuminen: `python -m aitoto.bot --kirjaudu` (näyttää saldon).
+3. Käynnistä ravipäivänä: `.\aja_botti.bat` (pidä ikkuna auki). Botti tekee päivän ajon,
+   nukkuu lähtöjen välit ja herää ennen jokaista lähtöä.
+
+**Tilat** (Asetukset-sivu tai `BOT_MODE`): `testi` lähettää peliehdotuksen ja antaa
+Veikkauksen tarkastaa sen, mutta ei vahvista peliä – rahaa ei liiku. Vaihda `oikea`, kun
+testi on toiminut muutaman päivän.
+
+**Turvarajat** – peliä ei tehdä, jos:
+- jollakin lähdön hevosella ei ole kerrointa
+- EV > `BOT_MAX_EV` (oletus +100 %, epäilyttävä data)
+- kerroin on pudonnut raja-kertoimen alle
+- panos < `BOT_MIN_STAKE` tai päivän `BOT_DAY_MAX` täynnä (panos enintään `BOT_MAX_STAKE`)
+- pelitilin saldo ei riitä
+- tiedosto `live\BOTTI_SEIS` on olemassa (hätäpysäytys, myös käyttöliittymän napista)
+
+Jokainen lähtö käsitellään kerran. Panos on mallin Kelly-panos (paperikassasta) rajoilla
+leikattuna. Pelatut pelit kirjautuvat myös Omat pelit -näkymään (muistiinpano "botti").
+
+| Tiedosto | Sisältö |
+|---|---|
+| `live/botti.csv` | jokainen päätös: testattu / pelattu / ohitettu (syy) / virhe |
+| `live/omat_pelit.csv` | oikeasti pelatut, tilitys tuloksista |
+
+Puhelinilmoitukset: asenna ntfy-sovellus, tilaa keksimäsi kanava (esim. `aitoto-x7k2q`) ja
+kirjoita sama nimi asetukseen `BOT_NTFY_TOPIC`. Kanavan nimi toimii salasanana – valitse
+vaikeasti arvattava.
 
 ---
 

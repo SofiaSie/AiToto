@@ -24,11 +24,19 @@ FIELDS = [
     ("KAK_MAX_MIN_BEFORE", "Kaksari: pelimerkintä vasta kun lähtöön ≤ min", "int"),
     ("KAK_STAKE", "Kaksari: panos per pari €", "float"),
     ("OMA_KASSA_ALKU", "Omien pelien aloituskassa €", "float"),
+    ("BOT_MODE", "Botin tila", "str"),
+    ("BOT_COUNTRIES", "Botin maat", "maat"),
+    ("BOT_MAX_STAKE", "Botti: enimmäispanos per peli €", "float"),
+    ("BOT_DAY_MAX", "Botti: panokset päivässä enintään €", "float"),
+    ("BOT_MIN_STAKE", "Botti: vähimmäispanos €", "float"),
+    ("BOT_MAX_EV", "Botti: EV-yläraja (epäilyttävä data)", "float"),
+    ("BOT_LEAD_S", "Botti: pelaa kun lähtöön ≤ s", "int"),
+    ("BOT_NTFY_TOPIC", "Botti: ntfy-kanava", "str"),
 ]
 
 
 def current():
-    return {k: getattr(C, k) for k, _, _ in FIELDS}
+    return {k: getattr(C, k) for k, _, _ in FIELDS if hasattr(C, k)}
 
 
 def _strip_block(text):

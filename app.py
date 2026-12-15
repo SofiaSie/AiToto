@@ -315,11 +315,32 @@ elif page == "Omat pelit":
         show = view[["date", "country", "track", "race_no", "laji", "pari/nro", "hevoset",
                      "panos", "kerroin_peli", "kerroin_lopullinen", "tila", "tulos"]]
         st.dataframe(show.iloc[::-1], use_container_width=True)
-        with st.expander("Poista virheellinen kirjaus"):
+        with st.expander("Poista virheellinen kirjaus", expanded=False):
             idx = st.selectbox("Rivi (indeksi taulukon vasemmasta reunasta)", list(d.index)[::-1])
             if st.button("Poista rivi"):
                 O.remove(idx)
                 st.rerun()
+
+    blog = os.path.join("live", "botti.csv")
+    if os.path.exists(blog):
+        st.subheader("Botin loki")
+        if os.path.exists(os.path.join("live", "BOTTI_SEIS")):
+            st.error("Hätäpysäytys päällä (live\\BOTTI_SEIS) – botti ei pelaa.")
+        b = pd.read_csv(blog)
+        b["klo"] = pd.to_datetime(b["ts"], utc=True, errors="coerce").dt.tz_convert(HKI) \
+            .dt.strftime("%d.%m. %H:%M")
+        st.dataframe(b[["klo", "tila", "track", "race_no", "runner_no", "horse", "kerroin",
+                        "raja_kerroin", "ev", "panos", "tulos", "viesti"]].iloc[::-1],
+                     hide_index=True, use_container_width=True)
+    c1, c2 = st.columns(2)
+    if c1.button("⛔ Hätäpysäytys botille"):
+        os.makedirs("live", exist_ok=True)
+        open(os.path.join("live", "BOTTI_SEIS"), "w").close()
+        st.rerun()
+    if c2.button("▶️ Poista hätäpysäytys"):
+        if os.path.exists(os.path.join("live", "BOTTI_SEIS")):
+            os.remove(os.path.join("live", "BOTTI_SEIS"))
+        st.rerun()
 
 elif page == "Kassa ja raportti":
     st.title("Kassa ja raportti")
@@ -403,6 +424,23 @@ elif page == "Asetukset":
                     rr.pop("max_edge", None)
                 rules[m] = rr
         vals["KAK_RULES"] = rules
+        st.markdown("**Pelibotti** (aja_botti.bat) – testitila ei pelaa, vaan antaa Veikkauksen "
+                    "tarkastaa pelin. Vaihda tilaan *oikea* vasta, kun testi on toiminut.")
+        c1, c2, c3, c4 = st.columns(4)
+        vals["BOT_MODE"] = c1.selectbox("Botin tila", ["testi", "oikea"],
+                                        index=["testi", "oikea"].index(cur["BOT_MODE"]))
+        vals["BOT_COUNTRIES"] = c2.multiselect("Botin maat", ["FI", "SE"], cur["BOT_COUNTRIES"])
+        vals["BOT_MAX_STAKE"] = c3.number_input("Enimmäispanos/peli €", 0.0, 1000.0,
+                                                float(cur["BOT_MAX_STAKE"]), 1.0)
+        vals["BOT_DAY_MAX"] = c4.number_input("Panokset/päivä enintään €", 0.0, 10000.0,
+                                              float(cur["BOT_DAY_MAX"]), 5.0)
+        vals["BOT_MIN_STAKE"] = c1.number_input("Vähimmäispanos €", 0.0, 100.0,
+                                                float(cur["BOT_MIN_STAKE"]), 0.1)
+        vals["BOT_MAX_EV"] = c2.number_input("EV-yläraja (1.0 = +100 %)", 0.1, 20.0,
+                                             float(cur["BOT_MAX_EV"]), 0.1)
+        vals["BOT_LEAD_S"] = int(c3.number_input("Pelaa kun lähtöön ≤ s", 60, 900,
+                                                 int(cur["BOT_LEAD_S"]), 10))
+        vals["BOT_NTFY_TOPIC"] = c4.text_input("ntfy-kanava (tyhjä = ei)", cur["BOT_NTFY_TOPIC"])
         saved = st.form_submit_button("💾 Tallenna", type="primary")
     if saved:
         vals = {k: (round(v, 6) if isinstance(v, float) else v) for k, v in vals.items()}
