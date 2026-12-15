@@ -69,6 +69,7 @@ OMA_KASSA_ALKU = 100.0    # omien (oikeasti pelattujen) pelien aloituskassa käy
 
 # Pelibotti (python -m aitoto.bot, aja_botti.bat)
 BOT_MODE = "testi"          # "testi" = Veikkaus tarkastaa pelin, mutta sitä ei pelata; "oikea" = pelaa
+BOT_KAK_MODE = "testi"      # kaksari: "pois", "testi" (tarkastus, ei pelata) tai "oikea"
 BOT_COUNTRIES = ["FI", "SE"]
 BOT_MAX_STAKE = 10.0        # enimmäispanos per peli €
 BOT_DAY_MAX = 30.0          # botin oikeat panokset päivässä enintään €

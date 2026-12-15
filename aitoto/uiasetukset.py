@@ -25,6 +25,7 @@ FIELDS = [
     ("KAK_STAKE", "Kaksari: panos per pari €", "float"),
     ("OMA_KASSA_ALKU", "Omien pelien aloituskassa €", "float"),
     ("BOT_MODE", "Botin tila", "str"),
+    ("BOT_KAK_MODE", "Botin kaksaritila", "str"),
     ("BOT_COUNTRIES", "Botin maat", "maat"),
     ("BOT_MAX_STAKE", "Botti: enimmäispanos per peli €", "float"),
     ("BOT_DAY_MAX", "Botti: panokset päivässä enintään €", "float"),

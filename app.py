@@ -329,7 +329,8 @@ elif page == "Omat pelit":
         b = pd.read_csv(blog)
         b["klo"] = pd.to_datetime(b["ts"], utc=True, errors="coerce").dt.tz_convert(HKI) \
             .dt.strftime("%d.%m. %H:%M")
-        st.dataframe(b[["klo", "tila", "track", "race_no", "runner_no", "horse", "kerroin",
+        b = b.reindex(columns=list(b.columns) + [c for c in ["laji"] if c not in b])
+        st.dataframe(b[["klo", "tila", "laji", "track", "race_no", "runner_no", "horse", "kerroin",
                         "raja_kerroin", "ev", "panos", "tulos", "viesti"]].iloc[::-1],
                      hide_index=True, use_container_width=True)
     c1, c2 = st.columns(2)
@@ -441,6 +442,9 @@ elif page == "Asetukset":
         vals["BOT_LEAD_S"] = int(c3.number_input("Pelaa kun lähtöön ≤ s", 60, 900,
                                                  int(cur["BOT_LEAD_S"]), 10))
         vals["BOT_NTFY_TOPIC"] = c4.text_input("ntfy-kanava (tyhjä = ei)", cur["BOT_NTFY_TOPIC"])
+        vals["BOT_KAK_MODE"] = c1.selectbox("Kaksari botissa", ["testi", "pois", "oikea"],
+                                            index=["testi", "pois", "oikea"].index(cur["BOT_KAK_MODE"]),
+                                            help="Kaksaripari(t) KAK_RULES-säännöillä, panos KAK_STAKE/pari")
         saved = st.form_submit_button("💾 Tallenna", type="primary")
     if saved:
         vals = {k: (round(v, 6) if isinstance(v, float) else v) for k, v in vals.items()}

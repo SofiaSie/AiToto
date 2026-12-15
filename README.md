@@ -104,6 +104,10 @@ testi on toiminut muutaman päivän.
 - pelitilin saldo ei riitä
 - tiedosto `live\BOTTI_SEIS` on olemassa (hätäpysäytys, myös käyttöliittymän napista)
 
+**Kaksari** (`BOT_KAK_MODE`, oletus `testi`): samassa ikkunassa botti tekee KAK_RULES-säännöillä
+merkityistä pareista yhden ehdotuksen (panos `KAK_STAKE` per pari) ja tarkastuttaa sen
+Veikkauksella pelaamatta. Vain oikeilla parikertoimilla, ei arvioiduilla. `pois` ohittaa kaksarin.
+
 Jokainen lähtö käsitellään kerran. Panos on mallin Kelly-panos (paperikassasta) rajoilla
 leikattuna. Pelatut pelit kirjautuvat myös Omat pelit -näkymään (muistiinpano "botti").
 

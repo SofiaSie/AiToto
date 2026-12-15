@@ -36,8 +36,8 @@ HEADERS = {"Content-Type": "application/json", "Accept": "application/json",
            "X-ESA-API-Key": "ROBOT"}
 LOG = os.path.join("live", "botti.csv")
 STOP = os.path.join("live", "BOTTI_SEIS")
-LOG_COLS = ["ts", "tila", "maa", "race_id", "start_time", "track", "race_no", "runner_no",
-            "horse", "kerroin", "raja_kerroin", "ev", "panos", "tulos", "viesti",
+LOG_COLS = ["ts", "tila", "laji", "maa", "race_id", "start_time", "track", "race_no",
+            "runner_no", "no_b", "horse", "kerroin", "raja_kerroin", "ev", "panos", "tulos", "viesti",
             "proposal_id", "ticket_id"]
 
 
@@ -96,11 +96,18 @@ class Veikkaus:
     def propose_win(self, pool_id, runner_no, stake_eur):
         """Vaiheet 1–2: lähetä voittajapelin ehdotus ja odota tarkastus. Palauttaa
         (proposal_id, vastaus). Ei vielä pelaa mitään."""
+        return self.propose(pool_id, "VOI", [[[int(runner_no)]]], stake_eur)
+
+    def propose_kak(self, pool_id, pairs, stake_eur):
+        """Kaksari: yksi peli per pari (a, b), kukin panoksella stake_eur, samassa ehdotuksessa."""
+        return self.propose(pool_id, "KAK", [[[int(a)], [int(b)]] for a, b in pairs], stake_eur)
+
+    def propose(self, pool_id, bet_type, selections_list, stake_eur):
         self.ensure()
         cents = int(round(stake_eur * 100))
-        body = {"totalCost": cents,
-                "proposals": [{"gameName": "TOTO", "composed": False, "cost": cents,
-                               "selections": [[int(runner_no)]], "stake": cents, "type": "VOI"}]}
+        props = [{"gameName": "TOTO", "composed": False, "cost": cents, "selections": sel,
+                  "stake": cents, "type": bet_type} for sel in selections_list]
+        body = {"totalCost": cents * len(props), "proposals": props}
         r = self._req("POST", f"/api/toto-wager/v1/bet/{pool_id}", json=body)
         if r.status_code not in (200, 201):
             raise VeikkausError(f"Peliehdotus hylättiin ({r.status_code}): {r.text[:300]}")
@@ -147,8 +154,10 @@ def log(row):
     r["ts"] = dt.datetime.now(dt.timezone.utc).isoformat()
     pd.DataFrame([r], columns=LOG_COLS).to_csv(LOG, mode="a", index=False,
                                               header=not os.path.exists(LOG))
-    print(f"[{dt.datetime.now():%H:%M:%S}] {r['tila']:6} {r['track']} L{r['race_no']} "
-          f"{r['runner_no'] or ''} {r['horse'] or ''} {r['tulos']}: {r['viesti'] or ''}")
+    nro = f"{r['runner_no']}-{r['no_b']}" if r.get("no_b") else (r["runner_no"] or "")
+    print(f"[{dt.datetime.now():%H:%M:%S}] {r['tila']:6} {r['laji'] or 'voittaja':8} "
+          f"{r['track']} L{r['race_no']} {nro} {r['horse'] or ''} {r['tulos']}: "
+          f"{r['viesti'] or ''}")
 
 
 def load_log():
@@ -173,7 +182,7 @@ def played_today(day):
         return 0.0
     st = pd.to_datetime(pd.to_numeric(d["start_time"], errors="coerce"), unit="ms", utc=True)
     m = (st.dt.tz_convert("Europe/Helsinki").dt.date == day) & (d["tila"] == "oikea") & \
-        (d["tulos"] == "pelattu")
+        (d["tulos"] == "pelattu")      # voittaja- ja kaksaripanokset yhteensä
     return float(pd.to_numeric(d.loc[m, "panos"], errors="coerce").sum())
 
 
@@ -222,7 +231,7 @@ def decide(r, day):
 
 def handle_race(r, day, client, mode):
     r0 = r.iloc[0]
-    base = {"tila": mode, "maa": r0["country"], "race_id": int(r0["race_id"]),
+    base = {"tila": mode, "laji": "voittaja", "maa": r0["country"], "race_id": int(r0["race_id"]),
             "start_time": int(r0["start_time"]), "track": r0["track"],
             "race_no": int(r0["race_no"])}
     h, res = decide(r, day)
@@ -271,6 +280,58 @@ def handle_race(r, day, client, mode):
         notify(f"BOTTI VIRHE {r0['track']} L{int(r0['race_no'])}: {str(e)[:200]}")
 
 
+def handle_kak(kak, rid, day, client, mode):
+    """Kaksariparit (KAK_RULES-merkityt) samassa ikkunassa. Tila BOT_KAK_MODE: pois/testi/oikea.
+    Testi tarkastuttaa ehdotuksen Veikkauksella pelaamatta sitä."""
+    if mode == "pois" or kak is None or len(kak) == 0:
+        return
+    k = kak[(kak["race_id"] == rid) & (kak["pelaa"].fillna("") != "")]
+    if k.empty:
+        return
+    k0 = k.iloc[0]
+    base = {"tila": mode, "laji": "kaksari", "maa": k0["country"], "race_id": int(rid),
+            "start_time": int(k0["start_time"]), "track": k0["track"],
+            "race_no": int(k0["race_no"])}
+    real = k[k["kerroin"] == "oikea"]
+    if real.empty:
+        log({**base, "tulos": "ohitettu", "viesti": "vain arvioidut parikertoimet"})
+        return
+    stake = float(C.KAK_STAKE or 1.0)
+    pairs = [(int(a), int(b)) for a, b in zip(real["no_a"], real["no_b"])]
+    total = stake * len(pairs)
+    desc = ", ".join(f"{a}-{b} @{o:.1f}" for (a, b), o in zip(pairs, real["kak_odds"]))
+    rowb = {**base, "runner_no": pairs[0][0], "no_b": pairs[0][1], "horse": desc,
+            "kerroin": round(float(real["kak_odds"].iat[0]), 2),
+            "ev": round(float(real["ev"].mean()), 3), "panos": total}
+    if mode == "oikea":
+        left = cfg("BOT_DAY_MAX", 30.0) - played_today(day)
+        if total > left:
+            log({**rowb, "tulos": "ohitettu", "viesti": "päivän botti-raja täynnä"}); return
+        if os.path.exists(STOP):
+            log({**rowb, "tulos": "ohitettu", "viesti": "hätäpysäytys (live\\BOTTI_SEIS)"}); return
+    try:
+        if mode == "oikea" and client.balance() < total:
+            raise VeikkausError(f"saldo ei riitä kaksaripanokseen {total:.2f} €")
+        pid, _ = client.propose_kak(k0["pool_id"], pairs, stake)
+        rowb["proposal_id"] = pid
+        if mode != "oikea":
+            log({**rowb, "tulos": "testattu",
+                 "viesti": f"Veikkaus hyväksyi {len(pairs)} parin ehdotuksen (ei pelattu, testitila)"})
+            return
+        tid = client.confirm(pid)
+        log({**rowb, "tulos": "pelattu", "viesti": "ok", "ticket_id": tid})
+        for (a, b), (_, p) in zip(pairs, real.iterrows()):
+            O.add({"date": str(day), "country": k0["country"], "race_id": int(rid),
+                   "start_time": int(k0["start_time"]), "track": k0["track"],
+                   "race_no": int(k0["race_no"]), "laji": "kaksari", "pool_id": k0["pool_id"],
+                   "no_a": a, "no_b": b, "hevoset": f"{p['horse_a']} + {p['horse_b']}",
+                   "panos": stake, "kerroin_peli": float(p["kak_odds"]), "p_malli": float(p["p"]),
+                   "ev_peli": float(p["ev"]), "muistiinpano": f"botti {tid or ''}".strip()})
+        notify(f"PELATTU kaksari {k0['track']} L{int(k0['race_no'])}: {desc}, {total:.2f} €")
+    except Exception as e:
+        log({**rowb, "tulos": "virhe", "viesti": str(e)[:300]})
+
+
 # ---------------------------------------------------------------- silmukka
 
 def upcoming_starts(maat, day):
@@ -302,6 +363,7 @@ def run_once(maat, day, client, mode):
     for rid, r in res["today"].groupby("race_id"):
         if int(rid) in due:
             handle_race(r, day, client, mode)
+            handle_kak(res.get("kak"), rid, day, client, cfg("BOT_KAK_MODE", "testi"))
     return len(due)
 
 
